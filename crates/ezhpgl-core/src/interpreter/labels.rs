@@ -29,6 +29,39 @@ impl Interpreter {
         });
         Ok(())
     }
+    /// Record a command, or part of one, that tolerant interpretation passed over.
+    /// One diagnostic per code and mnemonic; the first occurrence supplies the span.
+    pub(super) fn ignored(
+        &mut self,
+        code: &'static str,
+        message: &str,
+        c: &Command,
+        action: &'static str,
+    ) -> Result<(), ParseError> {
+        if self
+            .diagnostics
+            .iter()
+            .any(|d| d.code == code && d.command.as_deref() == Some(c.name()))
+        {
+            return Ok(());
+        }
+        if self.diagnostics.len() >= self.options.parse.limits.max_diagnostics {
+            return Err(error(
+                "LIMIT_EXCEEDED",
+                "Diagnostic limit exceeded",
+                c.span,
+                Some(c.name()),
+            ));
+        }
+        self.diagnostics.push(Diagnostic {
+            code,
+            message: message.into(),
+            span: c.span,
+            command: Some(c.name().into()),
+            action,
+        });
+        Ok(())
+    }
     fn text_warning(&mut self, c: &Command) -> Result<(), ParseError> {
         self.warning("TEXT_APPROXIMATION","Fallback glyphs and fixed-cell metrics are approximate; dependent positions are marked",c.span,Some(c.name()),"approximate_text")
     }
@@ -49,10 +82,21 @@ impl Interpreter {
             p.state.path_id += 1;
             self.text_warning(c)?;
         } else {
-            p.state
-                .text
-                .command(c.name(), a, pos)
-                .map_err(|(code, message)| error(code, message, c.span, Some(c.name())))?;
+            let tolerant = !self.options.parse.strict;
+            match p.state.text.command(c.name(), a, pos, tolerant) {
+                Ok(false) => {}
+                // The supported font attributes of SD/AD were applied; the others
+                // keep their previous values, as a plotter keeps its closest font.
+                Ok(true) => self.ignored(
+                    "UNSUPPORTED_TEXT_ATTRIBUTE",
+                    "Font attributes outside the bounded 8-bit preview profile were ignored; the others were applied",
+                    c,
+                    "ignore_attribute",
+                )?,
+                Err((code, message)) => {
+                    return Err(error(code, message, c.span, Some(c.name())));
+                }
+            }
         }
         p.state.text_used = true;
         self.commit(p);

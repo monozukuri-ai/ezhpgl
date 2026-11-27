@@ -36,7 +36,8 @@ limit. A malformed or excessive later cubic rejects the whole command.
 `PC pen,r,g,b` snapshots clamped 0–255 RGB. `PC pen` resets that pen; `PC;` resets
 all colors to the generic black default. No device-specific default palette is
 inferred. `NP n` enables a pen-plotter palette of 1…N, rounding up to a power of
-two with a minimum of 2 and maximum of 256. NP without arguments selects 8.
+two with a minimum of 2 and maximum of 256; a size outside that range takes the
+nearer bound. NP without arguments selects 8.
 Positive SP values then wrap through that palette; SP0 remains unselected.
 Shrinking drops removed pen entries, and growing adds generic defaults. At most
 256 explicit color overrides and 256 explicit width overrides are retained.

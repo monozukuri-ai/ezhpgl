@@ -27,15 +27,20 @@ ezhpgl export drawing.plt --format svg --page 1 -o page1.svg
 ezhpgl export drawing.plt --format svg --page 2 -o page2.svg
 ezhpgl export drawing.plt --plot-size 200 100 --paper-size 210 297 \
   --format svg -o drawing.svg
+ezhpgl export cutter.plt --pen-zero-draws --format svg -o cutter.svg
 ```
 
 JSON contains every page. SVG contains one selected page; CLI page numbers start
 at 1, while Python API page indices start at 0. Plot size defines the hard clip
 and default scaling points. Paper size is independent metadata, in millimetres.
+`--pen-zero-draws` lets pen 0 mark the page, for a stream that never selects a pen
+or that draws with a pen 0 it has colored; without it pen 0 draws nothing.
 Existing output files are replaced after parsing and export validation succeed.
 
 `--tolerant` returns the valid prefix when an unsupported or invalid command is
-encountered. It does not skip arbitrary commands to complete the drawing.
+encountered. It does not skip arbitrary commands to complete the drawing. It
+passes over, with a diagnostic, only an unknown command with numeric parameters
+and SD/AD font attributes outside the text profile.
 Use `--max-input-bytes` to cap input size. The Python API also exposes command,
 geometry and rendering limits through `Limits` and `GeometryLimits`.
 

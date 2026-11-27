@@ -89,7 +89,7 @@ fn relative_size_requires_known_extent_and_tracks_new_points() {
         InterpretOptions {
             profile: DeviceProfile {
                 plot_size_mm: Some([100., 50.]),
-                paper_size_mm: None,
+                ..Default::default()
             },
             ..Default::default()
         },
@@ -106,7 +106,7 @@ fn rotation_slant_and_negative_sizes_preserve_signed_axes() {
         InterpretOptions {
             profile: DeviceProfile {
                 plot_size_mm: Some([100., 50.]),
-                paper_size_mm: None,
+                ..Default::default()
             },
             ..Default::default()
         },
@@ -266,8 +266,10 @@ fn dependency_quality_clears_only_after_absolute_positioning_or_reset() {
 
 #[test]
 fn unsupported_text_settings_stop_before_dependent_geometry() {
-    // FI/FN are ignored with a warning since 0.1.0a2; the others still stop
-    for cmd in ["LO21;", "SD2,1;", "AD1,999;", "SB1;", "CF1;", "ES-1;"] {
+    // FI/FN are ignored with a warning since 0.1.0a2. SD/AD font attributes outside the
+    // profile raise in strict mode and are passed over in tolerant mode (see
+    // tolerant_mode_skips_font_attributes_outside_the_profile); the others still stop.
+    for cmd in ["LO21;", "SB1;", "CF1;", "ES-1;", "SD1;", "AD1,14,2;"] {
         let input = format!("SP1;PD40,0;{cmd}LBabc\x03PD80,0;");
         assert!(parse(input.as_bytes(), InterpretOptions::default()).is_err());
         let d = parse(input.as_bytes(), tolerant()).unwrap();
@@ -277,11 +279,71 @@ fn unsupported_text_settings_stop_before_dependent_geometry() {
 }
 
 #[test]
+fn tolerant_mode_skips_font_attributes_outside_the_profile() {
+    // SD/AD describe the font to select and a plotter takes its closest match. Tolerant
+    // mode applies the attributes this profile models and keeps the previous value of
+    // the others: an unknown symbol set, proportional spacing, a negative pitch, an
+    // unknown attribute kind.
+    let input = b"SP1;SD1,999,2,1,3,-1,4,20,9,1;AD1,0,6,9999;LBA\x0eB\x03PD80,0;";
+    let error = parse(input, InterpretOptions::default()).unwrap_err();
+    assert_eq!(error.diagnostic.code, "UNSUPPORTED_TEXT_ATTRIBUTE");
+    assert_eq!(error.diagnostic.command.as_deref(), Some("SD"));
+    let d = parse(input, tolerant()).unwrap();
+    assert_eq!(d.interpreted_commands, 5);
+    assert_eq!(d.stats().operations, 2);
+    let codes: Vec<_> = d
+        .diagnostics
+        .iter()
+        .map(|x| (x.code, x.command.as_deref(), x.action))
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            ("UNSUPPORTED_TEXT_ATTRIBUTE", Some("SD"), "ignore_attribute"),
+            ("UNSUPPORTED_TEXT_ATTRIBUTE", Some("AD"), "ignore_attribute"),
+            ("TEXT_APPROXIMATION", Some("LB"), "approximate_text"),
+        ]
+    );
+    let text = &label(&d, 0).state;
+    assert_eq!(text.standard.height_points, 20.);
+    assert_eq!(
+        (
+            text.standard.symbol_set,
+            text.standard.spacing,
+            text.standard.pitch
+        ),
+        (277, 0, 9.)
+    );
+    assert_eq!(
+        (text.alternate.symbol_set, text.alternate.weight),
+        (277, 9999)
+    );
+    // The height that was applied sets the cell of both glyphs' fonts.
+    let glyphs = &label(&d, 0).glyphs;
+    assert_eq!(glyphs[0].font.height_points, 20.);
+    assert_eq!(glyphs[1].font.weight, 9999);
+    // A supported command is unchanged, and an odd argument count is still an error.
+    assert_eq!(
+        parse(b"SP1;SD1,14,4,20;LBA\x03", tolerant())
+            .unwrap()
+            .diagnostics
+            .len(),
+        1
+    );
+    assert_eq!(
+        parse(b"SP1;SD1,14,4;LBA\x03", tolerant())
+            .unwrap()
+            .diagnostics[0]
+            .code,
+        "INVALID_ARGUMENTS"
+    );
+}
+
+#[test]
 fn invalid_text_and_embedded_reset_are_atomic() {
     for cmd in [
         "SI1;",
         "DI0,0;",
-        "SD3,-1;",
         "DV4;",
         "CP1;",
         "LBok\x1bEbad\x03",

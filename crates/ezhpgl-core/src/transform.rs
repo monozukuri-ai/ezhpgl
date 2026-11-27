@@ -7,6 +7,11 @@ use crate::{Bounds, Point};
 pub struct DeviceProfile {
     pub plot_size_mm: Option<[f64; 2]>,
     pub paper_size_mm: Option<[f64; 2]>,
+    /// Pen 0 marks the page. Off, pen 0 is the empty holder of a pen plotter and draws
+    /// nothing. On, it is the one tool of a cutter or single-pen plotter (a stream that
+    /// never selects a pen) or the addressable pen 0 of a raster device (`PC0,...`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pen_zero_draws: bool,
 }
 
 impl DeviceProfile {

@@ -1,6 +1,6 @@
 use ezhpgl_core::{
-    parse, CoordinateMode, Geometry, GeometryLimits, InterpretOptions, ParseOptions, PlotDocument,
-    Point,
+    parse, CoordinateMode, DeviceProfile, Geometry, GeometryLimits, InterpretOptions, ParseOptions,
+    PlotDocument, Point,
 };
 
 fn read(data: &[u8]) -> PlotDocument {
@@ -171,10 +171,13 @@ fn source_spans_and_optional_raw_retention() {
 
 #[test]
 fn unsupported_commands_never_contaminate_later_geometry() {
-    // Unknown mnemonics and BP with parameters are the remaining unsupported syntax;
-    // device-control commands are accepted and geometry-affecting ones are ignored
-    // with a warning instead (see device_control_commands_are_accepted_and_ignored_ones_are_reported).
-    for instruction in ["ZZ;", "BP5;", "PS0,10;"] {
+    // Unknown mnemonics with a textual payload and BP with parameters are the remaining
+    // unsupported syntax; device-control commands are accepted and geometry-affecting
+    // ones are ignored with a warning instead (see
+    // device_control_commands_are_accepted_and_ignored_ones_are_reported). Unknown
+    // mnemonics with numeric parameters are passed over in tolerant mode only (see
+    // tolerant_mode_passes_over_unknown_commands_with_numeric_parameters).
+    for instruction in ["ZZ\"a;b\";", "ZZabc;", "BP5;", "PS0,10;"] {
         let input = format!("SP1;PD40,0;{instruction}IN;SP2;PD80,0;");
         assert!(parse(input.as_bytes(), InterpretOptions::default()).is_err());
         let d = parse(input.as_bytes(), tolerant()).unwrap();
@@ -184,6 +187,99 @@ fn unsupported_commands_never_contaminate_later_geometry() {
         assert_eq!(d.diagnostics[0].action, "stop_interpretation");
         assert_eq!(d.final_state.position, Point { x: 1., y: 0. });
     }
+}
+
+#[test]
+fn tolerant_mode_passes_over_unknown_commands_with_numeric_parameters() {
+    // A plotter reports an unrecognized instruction and carries on. Tolerant mode does
+    // the same when the payload is numeric parameters through a semicolon, so the next
+    // command boundary is certain; strict mode still raises.
+    let input = b"ZZ12,-3.5;SP1;PD40,0;QQ;PD80,0;ZZ 1;";
+    assert_eq!(
+        parse(input, InterpretOptions::default())
+            .unwrap_err()
+            .diagnostic
+            .code,
+        "UNSUPPORTED_SYNTAX"
+    );
+    let d = parse(input, tolerant()).unwrap();
+    assert_eq!(d.completeness, "partial");
+    assert_eq!(d.interpreted_commands, 6);
+    assert_eq!(d.stats().operations, 2);
+    assert_eq!(d.final_state.position, Point { x: 2., y: 0. });
+    // One diagnostic per mnemonic, at its first occurrence.
+    assert_eq!(d.diagnostics.len(), 2);
+    for (diagnostic, (name, start)) in d.diagnostics.iter().zip([("ZZ", 0), ("QQ", 21)]) {
+        assert_eq!(diagnostic.code, "UNSUPPORTED_SYNTAX");
+        assert_eq!(diagnostic.action, "ignore_command");
+        assert_eq!(diagnostic.command.as_deref(), Some(name));
+        assert_eq!(diagnostic.span.start, start);
+    }
+    // The raw document keeps the command and its own diagnostic.
+    let raw = d.raw.as_ref().unwrap();
+    assert_eq!(raw.commands[0].kind(), "opaque");
+    assert_eq!(raw.diagnostics[0].action, "preserve_opaque");
+    // An earlier lexical failure still stops before a later unknown command.
+    let d = parse(b"SP1;PD40,0;PR1e3,0;ZZ1;PD80,0;", tolerant()).unwrap();
+    assert_eq!(d.stats().operations, 1);
+    assert_eq!(d.diagnostics[0].code, "EXPONENT_NOT_ALLOWED");
+    assert_eq!(d.diagnostics[0].action, "stop_interpretation");
+}
+
+#[test]
+fn pen_zero_draws_only_when_the_profile_says_so() {
+    // No SP at all (a cutter or single-pen plotter) and an explicit pen 0 with its own
+    // color and width (a raster device). Pen 0 is the empty holder unless the profile
+    // makes it a marking tool.
+    let input = b"IN;PD40,0;PW0.5,0;PC0,255,0,0;SP0;PD80,0;CI40;SP2;PD120,0;";
+    let d = read(input);
+    assert_eq!(d.completeness, "complete");
+    assert_eq!(d.stats().operations, 1);
+    assert_eq!(d.pages[0].operations[0].style.pen, 2);
+    let d = parse(
+        input,
+        InterpretOptions {
+            profile: DeviceProfile {
+                pen_zero_draws: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(d.completeness, "complete");
+    let ops = &d.pages[0].operations;
+    assert_eq!(ops.len(), 4);
+    assert_eq!(
+        ops.iter().map(|op| op.style.pen).collect::<Vec<_>>(),
+        [0, 0, 0, 2]
+    );
+    assert_eq!(
+        (ops[0].style.color.as_str(), ops[0].style.width_mm),
+        ("#000000", 0.35)
+    );
+    assert_eq!(
+        (ops[1].style.color.as_str(), ops[1].style.width_mm),
+        ("#ff0000", 0.5)
+    );
+    assert!(matches!(ops[2].geometry, Geometry::Curve { .. }));
+    assert!(d.device_profile.pen_zero_draws);
+    // The JSON names the option only when it is on.
+    let json: serde_json::Value = serde_json::from_str(&d.to_json().unwrap()).unwrap();
+    assert_eq!(json["device_profile"]["pen_zero_draws"], true);
+    assert!(!read(input).to_json().unwrap().contains("pen_zero_draws"));
+    let sized = parse(
+        input,
+        InterpretOptions {
+            profile: DeviceProfile {
+                plot_size_mm: Some([100., 50.]),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(!sized.to_json().unwrap().contains("pen_zero_draws"));
 }
 
 #[test]

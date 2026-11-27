@@ -9,7 +9,8 @@ not a hardware model. `DeviceProfile` supplies optional extents to this profile.
 | Coordinates | 40 physical plotter units/mm; default origin (0,0), X right, Y up |
 | Initial state | Absolute mode, pen up, pen 0 (unselected) |
 | Position range | Each input scalar (current units) and transformed physical position (plotter units) must be within [-8388608,8388607]; decimals retained as f64 |
-| Pen selection | SP without arguments equals SP0; 0 draws nothing; nonnegative IDs through 8388607 are rounded to nearest integer, halves upward |
+| Pen selection | SP without arguments equals SP0; 0 draws nothing unless the profile sets `pen_zero_draws`; nonnegative IDs through 8388607 are rounded to nearest integer, halves upward |
+| Pen 0 | The empty holder of a pen plotter by default. `DeviceProfile(pen_zero_draws=True)` makes it a marking tool: the one tool of a cutter or single-pen plotter (a stream that never sends SP) or the addressable pen 0 of a raster device. It paints with its own `PC0,...` color and `PW w,0` width, black 0.35 mm unless assigned, and its marks count for page ejects |
 | Pen mapping | Original positive IDs retained until NP explicitly enables a bounded palette |
 | Preview style | Initially all positive pens black, 0.35 mm; butt caps, miter joins (limit 5); explicit PD start dots; Pen attribute commands override these defaults |
 | Paper size | Unknown unless `DeviceProfile(paper_size_mm=(w,h))` supplies metadata; separate from content and clipping |
@@ -97,7 +98,8 @@ operations). `PG n;` emits a
 page even if blank; the numeric value does not specify a copy count. More than one
 argument is rejected. A semicolon is required (the special PG/RP sequence
 is not supported). PG returns the pen to (0,0), raises it, and retains the current
-coordinate mode, transforms, clip and selected pen. Marks drawn with pen 0 do not trigger an eject.
+coordinate mode, transforms, clip and selected pen. Marks drawn with pen 0 do not trigger an eject
+unless the profile lets pen 0 draw.
 
 Parameterless BP uses plot-as-you-parse behavior: it conditionally emits marked
 content, then initializes like IN. It preserves preceding pages. Buffered devices
@@ -113,7 +115,8 @@ SVG uses a white canvas cropped to content plus margin and stroke padding, and
 flips Y only at rendering time. It does not assign that canvas size to paper_size_mm.
 JSON stores Y-up mm coordinates, ordered operations, source ranges, state and
 diagnostics. Schema version 1 gains optional device_profile, plot_size_mm, clip
-and transform fields. Default or absent optional fields are omitted. Consumers must honor a present clip field.
+and transform fields. Default or absent optional fields are omitted; `pen_zero_draws`
+appears in device_profile only when true. Consumers must honor a present clip field.
 
 ## Specification basis and limits
 

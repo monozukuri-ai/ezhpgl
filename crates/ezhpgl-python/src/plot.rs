@@ -238,14 +238,23 @@ struct PyDeviceProfile {
 #[pymethods]
 impl PyDeviceProfile {
     #[new]
-    #[pyo3(signature = (*, plot_size_mm=None, paper_size_mm=None))]
-    fn new(plot_size_mm: Option<(f64, f64)>, paper_size_mm: Option<(f64, f64)>) -> Self {
+    #[pyo3(signature = (*, plot_size_mm=None, paper_size_mm=None, pen_zero_draws=false))]
+    fn new(
+        plot_size_mm: Option<(f64, f64)>,
+        paper_size_mm: Option<(f64, f64)>,
+        pen_zero_draws: bool,
+    ) -> Self {
         Self {
             inner: core::DeviceProfile {
                 plot_size_mm: plot_size_mm.map(|(w, h)| [w, h]),
                 paper_size_mm: paper_size_mm.map(|(w, h)| [w, h]),
+                pen_zero_draws,
             },
         }
+    }
+    #[getter]
+    fn pen_zero_draws(&self) -> bool {
+        self.inner.pen_zero_draws
     }
     #[getter]
     fn plot_size_mm(&self) -> Option<(f64, f64)> {

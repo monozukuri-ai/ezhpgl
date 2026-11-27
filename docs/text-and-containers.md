@@ -32,7 +32,7 @@ still processes text movement and resource limits. Labels are unsupported during
 | SL / ES | Slant tangent and extra cell/line spacing; ES components must be greater than −1 |
 | DV | Paths 0 right, 1 down, 2 left, 3 up relative to DI/DR; line direction 0 or 1 |
 | CP | No arguments: CR+LF; two arguments: cell spaces and upward line spaces; pen state preserved |
-| SD / AD | Standard/alternate font metadata: symbol set, fixed spacing, pitch, height, posture, weight, typeface |
+| SD / AD | Standard/alternate font metadata: symbol set, fixed spacing, pitch, height, posture, weight, typeface; tolerant mode skips attributes outside the profile |
 | SS / SA | Select standard/alternate font; normal-mode SI/SO bytes also select alternate/standard |
 | TD | 0 normal controls; 1 transparent glyphs, with replacements for unmapped controls |
 | SB / CF | Only default SB0 and CF0[,0] forms |
@@ -44,6 +44,13 @@ sets are ASCII 21, Latin-1 14, Roman-8 277 and PC-8 341. Japanese/double-byte fo
 UTF-8 label interpretation, downloaded fonts, native typeface selection, proportional
 spacing, LO21, SB1, other CF variants and FI/FN are unsupported. Posture, weight
 and typeface metadata are retained, but SVG uses the same substitute font.
+
+SD/AD name the font to select, and a plotter takes its closest match. In tolerant
+mode an attribute outside this profile (another symbol set, proportional spacing,
+an out-of-range value, an unknown attribute kind) keeps its previous value and the
+command's remaining attributes apply. The diagnostic is `UNSUPPORTED_TEXT_ATTRIBUTE`
+with action `ignore_attribute`, once per command name. Strict mode raises. An odd
+argument count is an error in both modes.
 
 The generic fixed-cell model uses width `25.4/pitch * 2/3` mm and cap height
 `height_points * 25.4/72 * 2/3` mm when SI/SR is inactive. Cell advance is 1.5 times
@@ -90,7 +97,9 @@ conservative dependency markers, not numerical error estimates.
 
 Unsupported state-changing commands, malformed parameters and uncertain framing
 still raise in strict mode. Tolerant mode stops at the first such failure with
-`stop_interpretation`, preserving only the preceding committed geometry. Resource
+`stop_interpretation`, preserving only the preceding committed geometry. It
+continues past an unknown command with numeric parameters (`ignore_command`) and
+past SD/AD attributes outside the profile (`ignore_attribute`). Resource
 limits always raise. `partial` therefore covers both fully consumed approximate
 input and stopped input: inspect diagnostic actions and `interpreted_commands`.
 
@@ -114,6 +123,7 @@ interpretation. `PS` sets plot extents as in the generic profile.
 | PCL `*r#A/B/C/S/T`, `*b#M`, `*t#R` | Recognized raster setup/end controls; omitted-content diagnostic |
 | PCL `*b#W` / `*b#V` | Skip exactly the declared unsigned byte count; record original payload span and omitted-content diagnostic |
 | Other PCL text | Retain span and report omitted PCL text; ASCII whitespace alone has no ink |
+| Device control `ESC . c` | At an HP-GL command boundary; no effect on the plot. `(` `)` `Y` `Z` `A` `B` `E` `J` `K` `L` `O` `R` `U` take no parameters; `@` `H` `I` `M` `N` `P` `Q` `S` `T` take decimal values separated by semicolons and a closing colon |
 
 PJL is ASCII; JOB page-selection/settings, other PJL commands/languages and quoted
 language values are unsupported. PCL commands must use the non-combined form with
@@ -122,6 +132,14 @@ variants, modes 2/3, combined lower-case terminators and other binary payload ty
 stop explicitly. Mode switches require a framed HP-GL command boundary; terminate
 numeric commands with a semicolon before an escape. The parser never searches an unrecognized payload for a likely
 next mode switch. Declared raster lengths include escape and form-feed bytes as data.
+
+Device-control instructions are the interface commands of serial HP-GL plotters:
+plotter on and off, handshake and output-mode setup, status requests and aborts.
+They are recorded as `device_control` events and change neither the plot nor the
+HP-GL state. A stream that opens with one is read as HP-GL from its first byte,
+not as PCL. Parameters that do not match the grammar above, or any other character
+after `ESC .`, are `UNSUPPORTED_DEVICE_CONTROL`; the record is never extended by
+searching for a later colon. Inside PCL the sequence is not recognized.
 
 PG is ignored in HP-GL entered from PCL, as required for this mode; PCL FF handles
 page breaks. Direct PJL HPGL2 retains standalone PG behavior. Empty trailing state

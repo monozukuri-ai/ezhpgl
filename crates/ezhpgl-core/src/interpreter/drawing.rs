@@ -73,7 +73,7 @@ impl Interpreter {
         c: &Command,
         index: usize,
     ) -> Result<(), ParseError> {
-        if p.state.pen == 0 {
+        if p.state.pen == 0 && !self.options.profile.pen_zero_draws {
             return Ok(());
         }
         let n = geometry.vertex_count();

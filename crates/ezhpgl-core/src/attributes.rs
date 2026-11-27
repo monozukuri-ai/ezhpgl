@@ -177,11 +177,9 @@ impl Attributes {
                 if a.len() > 1 {
                     return Err(INVALID);
                 }
+                // A clamped integer: sizes outside 2..=256 take the nearer bound.
                 let n = int(a.first().copied().unwrap_or(8.));
-                if n < 2. {
-                    return Err(INVALID);
-                }
-                let n = (n.min(256.) as u32).next_power_of_two();
+                let n = (n.clamp(2., 256.) as u32).next_power_of_two();
                 Arc::make_mut(&mut self.colors).retain(|k, _| *k <= n);
                 Arc::make_mut(&mut self.widths).retain(|k, _| *k <= n);
                 self.palette_size = Some(n);

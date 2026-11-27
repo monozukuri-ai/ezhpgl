@@ -84,6 +84,50 @@ def test_text_limits_are_bounded_even_for_invisible_text(data, limits):
     assert ezhpgl.GeometryLimits().max_label_bytes == 65536
 
 
+def test_device_control_instructions_are_container_events_without_geometry():
+    data = (b"\x1b.(;\x1b.I81;;17:\x1b.N;19:IN;SP1;PD40,0;PG;PD80,0;\x1b.)\r\n")
+    doc = ezhpgl.parse(data, preserve_commands=True)
+    assert doc.completeness == "complete" and doc.diagnostics == []
+    assert len(doc.pages) == 2 and doc.stats()["operations"] == 2
+    assert not any(page.omitted_content for page in doc.pages)
+    events = [(e.kind, e.command, data[e.span.start:e.span.end]) for e in doc.input_events]
+    assert events == [
+        ("device_control", "ESC .(", b"\x1b.("),
+        ("device_control", "ESC .I", b"\x1b.I81;;17:"),
+        ("device_control", "ESC .N", b"\x1b.N;19:"),
+        ("device_control", "ESC .)", b"\x1b.)"),
+    ]
+    assert all(e.payload_span is None for e in doc.input_events)
+    assert json.loads(doc.to_json())["input_events"][0]["kind"] == "device_control"
+    assert ezhpgl.raw.detect_format(data).container == "pcl_or_control"
+    with pytest.raises(ezhpgl.ParseError):
+        ezhpgl.raw.parse_commands(data)
+    for bad, code in [(b"\x1b.I81;;17PD80,0;", "UNSUPPORTED_DEVICE_CONTROL"),
+                      (b"\x1b.wPD80,0;", "UNSUPPORTED_DEVICE_CONTROL"),
+                      (b"\x1b.N;19", "TRUNCATED_ESCAPE")]:
+        with pytest.raises(ezhpgl.ParseError) as error:
+            ezhpgl.parse(b"SP1;PD40,0;" + bad)
+        assert error.value.diagnostic.code == code
+        partial = ezhpgl.parse(b"SP1;PD40,0;" + bad, strict=False)
+        assert partial.stats()["operations"] == 1
+        assert partial.diagnostics[-1].action == "stop_interpretation"
+
+
+def test_tolerant_mode_skips_font_attributes_outside_the_profile():
+    data = b"SP1;SD1,999,2,1,4,20;LBA\x03PD80,0;"
+    with pytest.raises(ezhpgl.ParseError) as error:
+        ezhpgl.parse(data)
+    assert error.value.diagnostic.code == "UNSUPPORTED_TEXT_ATTRIBUTE"
+    doc = ezhpgl.parse(data, strict=False)
+    assert doc.stats()["operations"] == 2
+    assert [(d.code, d.command, d.action) for d in doc.diagnostics] == [
+        ("UNSUPPORTED_TEXT_ATTRIBUTE", "SD", "ignore_attribute"),
+        ("TEXT_APPROXIMATION", "LB", "approximate_text"),
+    ]
+    font = doc.pages[0].operations[0].geometry.label.state.standard
+    assert (font.symbol_set, font.spacing, font.height_points) == (277, 0, 20)
+
+
 def test_container_event_spans_binary_payload_and_page_omissions():
     payload = b"\x1b%0BSP9;PD999,999;\x0c"
     data = (b"\x1bE\x1b%0BSP1;PD40,0;\x1b%0A\x1b*b" + str(len(payload)).encode()

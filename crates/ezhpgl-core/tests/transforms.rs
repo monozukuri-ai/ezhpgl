@@ -19,6 +19,7 @@ fn device() -> InterpretOptions {
         profile: DeviceProfile {
             plot_size_mm: Some([100., 50.]),
             paper_size_mm: Some([110., 60.]),
+            ..Default::default()
         },
         ..Default::default()
     }

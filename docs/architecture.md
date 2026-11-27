@@ -37,6 +37,9 @@ geometry carries approximation information.
 Commands commit their state and geometry only after validation. Unsupported
 state changes stop interpretation. Tolerant parsing returns the preceding valid
 geometry and a diagnostic; it does not guess how to resume through unknown state.
+The two documented exceptions keep their command boundary certain and report
+what was passed over: an unknown command with numeric parameters, and SD/AD font
+attributes outside the text profile.
 Resource-limit failures always raise.
 
 ## Export

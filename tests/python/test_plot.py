@@ -89,7 +89,7 @@ def test_write_outputs_pathlike_and_no_writes_on_invalid_export(tmp_path):
 @pytest.mark.parametrize("data,code", [
     (b"PS-5;PD80,0;", "INVALID_ARGUMENTS"),
     (b"BP5;PD80,0;", "UNSUPPORTED_SYNTAX"),
-    (b"ZZ;PD80,0;", "UNSUPPORTED_SYNTAX"),
+    (b'ZZ"x";PD80,0;', "UNSUPPORTED_SYNTAX"),
     (b"PR1e2,0;PD80,0;", "EXPONENT_NOT_ALLOWED"),
     (b"PD40,40,80;", "INVALID_ARGUMENTS"),
 ])
@@ -106,6 +106,47 @@ def test_partial_geometry_stops_at_first_uncertainty(data, code):
     assert doc.final_state.position.x == 1
     assert doc.final_state.pen_down
     assert ET.fromstring(doc.to_svg()).attrib["data-completeness"] == "partial"
+
+
+def test_tolerant_mode_passes_over_unknown_numeric_commands():
+    data = b"ZZ1922,1670;IN;SP1;PD40,0;QQ;PD80,0;ZZ;"
+    with pytest.raises(ezhpgl.ParseError) as error:
+        ezhpgl.parse(data)
+    assert error.value.diagnostic.code == "UNSUPPORTED_SYNTAX"
+    doc = ezhpgl.parse(data, strict=False, preserve_commands=True)
+    assert doc.completeness == "partial"
+    assert doc.interpreted_commands == len(doc.raw) == 7
+    assert doc.stats()["operations"] == 2
+    assert doc.final_state.position.x == 2
+    assert [(d.code, d.command, d.action, d.span.start) for d in doc.diagnostics] == [
+        ("UNSUPPORTED_SYNTAX", "ZZ", "ignore_command", 0),
+        ("UNSUPPORTED_SYNTAX", "QQ", "ignore_command", 26),
+    ]
+    assert doc.raw.commands[0].kind == "opaque"
+    assert ET.fromstring(doc.to_svg()).attrib["data-completeness"] == "partial"
+
+
+def test_pen_zero_draws_is_a_device_profile_choice():
+    data = b"IN;PD40,0;PW0.5,0;PC0,255,0,0;SP0;PD80,0;SP2;PD120,0;"
+    default = ezhpgl.parse(data)
+    assert default.stats()["operations"] == 1
+    assert not default.device_profile.pen_zero_draws
+    assert "device_profile" not in json.loads(default.to_json())
+    profile = ezhpgl.DeviceProfile(pen_zero_draws=True)
+    assert profile.pen_zero_draws and profile.plot_size_mm is None
+    doc = ezhpgl.parse(data, profile=profile)
+    assert doc.completeness == "complete"
+    styles = [(op.style.pen, op.style.color, op.style.width_mm)
+              for op in doc.pages[0].operations]
+    assert styles == [(0, "#000000", 0.35), (0, "#ff0000", 0.5), (2, "#000000", 0.35)]
+    assert json.loads(doc.to_json())["device_profile"] == {
+        "plot_size_mm": None, "paper_size_mm": None, "pen_zero_draws": True,
+    }
+    assert 'data-pen="0"' in doc.to_svg()
+    with pytest.raises(AttributeError):
+        profile.pen_zero_draws = False
+    with pytest.raises(TypeError):
+        ezhpgl.DeviceProfile(True)
 
 
 def test_raw_and_plot_completeness_have_different_scopes():
@@ -176,6 +217,21 @@ def test_cli_partial_output_is_explicit(tmp_path, tolerant, expected):
         assert ET.fromstring(output.read_text()).attrib["data-completeness"] == "partial"
     else:
         assert not output.exists()
+
+
+def test_cli_pen_zero_draws_option(tmp_path):
+    source = tmp_path / "cutter.plt"
+    source.write_bytes(b"IN;PD40,0;PD40,40;")
+    output = tmp_path / "cutter.json"
+    command = [sys.executable, "-m", "ezhpgl", "export", str(source), "--format", "json",
+               "-o", str(output)]
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["stats"]["operations"] == 0
+    result = subprocess.run([*command, "--pen-zero-draws"], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["stats"]["operations"] == 2
+    assert json.loads(output.read_text())["device_profile"]["pen_zero_draws"] is True
 
 
 def test_large_drawing_remains_bounded_and_is_not_expanded_to_dicts():

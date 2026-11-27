@@ -29,7 +29,7 @@ retain their Rust owner even after the top-level Python object is deleted.
 | Object | Fields |
 |---|---|
 | PlotDocument | schema_version, profile, device_profile, units, completeness, source_size, interpreted_commands, pages, diagnostics, input_events, final_state, raw; stats() |
-| DeviceProfile | plot_size_mm and paper_size_mm (optional width/height tuples); validated on parse |
+| DeviceProfile | plot_size_mm and paper_size_mm (optional width/height tuples), pen_zero_draws (bool, default False); validated on parse |
 | PlotPage | index (0-based), paper_size_mm, plot_size_mm, bounds, operations, omitted_content |
 | PlotOperation | geometry, style, source, path_id, clip, visible_bounds, approximate |
 | Geometry | kind="polyline"/"curve"/"polygon"/"label", points, start_dot, curve, contours, fill, label |
@@ -90,10 +90,17 @@ remaining input. The diagnostic action is `stop_interpretation`; final_state is
 the state before the failed command. Resource limits always raise. `complete`
 means complete within [the selected profile](profile.md), not device fidelity.
 
+Tolerant mode continues in two cases, which strict mode raises. An unknown command
+whose payload is numeric parameters through a semicolon is ignored: the diagnostic
+is `UNSUPPORTED_SYNTAX` with action `ignore_command`, and the command's effect on
+the plot is unknown. SD/AD font attributes outside the text profile are skipped
+while the command's other attributes apply: `UNSUPPORTED_TEXT_ATTRIBUTE` with
+action `ignore_attribute`. Both are reported once per command name.
+
 `TEXT_APPROXIMATION`, `UNMAPPED_TEXT_BYTE`, `OMITTED_RASTER`, `OMITTED_PCL_TEXT`
 and `IGNORED_COMMAND` are nonfatal in both modes. They make output partial while interpretation continues.
 Check diagnostic actions (`approximate_text`, `replace_glyph`, `omit_content`,
-`ignore_command`, `stop_interpretation`) rather than treating every partial result as a stopped parse.
+`ignore_command`, `ignore_attribute`, `stop_interpretation`) rather than treating every partial result as a stopped parse.
 Warnings are coalesced by code; label and page metadata retain individual details.
 Optional JSON fields are omitted when absent or false.
 Label bytes are stored as integer arrays in JSON; the full raw source is not embedded.

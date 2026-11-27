@@ -48,7 +48,9 @@ plot = ezhpgl.readfile("drawing.plt", profile=profile)
 
 `plot_size_mm` supplies the hard clipping rectangle and default scaling points.
 `paper_size_mm` is separate metadata. Nonzero `RO` and percentage `IR` need known
-plot extents. See [profile rules](docs/profile.md).
+plot extents. Pen 0 draws nothing unless the profile sets `pen_zero_draws=True`,
+for streams written for a cutter, a single-pen plotter or a raster device.
+See [profile rules](docs/profile.md).
 
 ## Command line
 
@@ -76,9 +78,13 @@ printer or recover the original CAD layers, dimensions or model scale.
 - Text previews use substitute fonts. Native fonts, Japanese/multibyte labels,
   and downloaded fonts are unsupported.
 - PCL/PJL support is limited. Supported raster blocks are omitted with diagnostics;
-  HP RTL image decoding and full printer emulation are unsupported.
+  HP RTL image decoding and full printer emulation are unsupported. The
+  device-control escapes of serial plotters (`ESC .(`, `ESC .)`, handshake setup)
+  are recognized and have no effect.
 - Unsupported commands raise in strict mode. With `strict=False`, interpretation
   stops at the first uncertain command and returns the valid prefix as `partial`.
+  Two cases are passed over with a diagnostic instead: an unknown command with
+  numeric parameters, and SD/AD font attributes outside the text profile.
 - Known text approximations and omissions can also produce `partial` in strict
   mode while interpretation continues. Inspect diagnostic codes and actions.
 - A `.plt` extension does not establish the file format. Raw lexical completeness

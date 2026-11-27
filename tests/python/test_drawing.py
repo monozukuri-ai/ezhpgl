@@ -92,6 +92,15 @@ def test_partial_profile_boundaries_remain_explicit(data, code):
         ezhpgl.parse(data)
 
 
+def test_palette_size_below_two_is_clamped():
+    for size in (b"NP1;", b"NP0;", b"NP2;"):
+        doc = ezhpgl.parse(size + b"PC2,255,0,0;SP3;PD40,0;SP2;PD80,0;")
+        assert doc.completeness == "complete"
+        assert [op.style.pen for op in doc.pages[0].operations] == [1, 2]
+    with pytest.raises(ezhpgl.ParseError):
+        ezhpgl.parse(b"NP2,3;")
+
+
 def test_svg_work_limit_does_not_overwrite_output(tmp_path):
     doc = ezhpgl.parse(b"SP1;LT1,.000001,1;PD4000,0;")
     output = tmp_path / "existing.svg"

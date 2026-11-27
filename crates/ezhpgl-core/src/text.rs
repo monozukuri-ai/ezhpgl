@@ -101,12 +101,17 @@ pub struct Label {
 }
 
 impl TextState {
+    /// Apply a text attribute command. With `skip_unsupported`, SD/AD apply the font
+    /// attributes this profile supports and skip the others instead of failing; the
+    /// result says whether anything was skipped.
     pub(crate) fn command(
         &mut self,
         name: &str,
         a: &[f64],
         position: Point,
-    ) -> Result<(), TransformError> {
+        skip_unsupported: bool,
+    ) -> Result<bool, TransformError> {
+        let mut skipped = false;
         if a.iter().any(|v| !v.is_finite() || v.abs() > 1_073_741_824.) {
             return Err(INVALID);
         }
@@ -228,6 +233,7 @@ impl TextState {
                             font.weight = v as i16
                         }
                         7 if k == 7. && (0. ..=65535.).contains(&v) => font.typeface = v as u16,
+                        _ if skip_unsupported => skipped = true,
                         _ => return Err(UNSUPPORTED),
                     }
                 }
@@ -250,7 +256,7 @@ impl TextState {
             }
             _ => return Err(UNSUPPORTED),
         }
-        Ok(())
+        Ok(skipped)
     }
     fn font(&self) -> FontSpec {
         if self.use_alternate {

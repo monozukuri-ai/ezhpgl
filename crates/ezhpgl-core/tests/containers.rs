@@ -171,6 +171,110 @@ fn uel_alone_does_not_reset_hpgl_or_eject_a_page() {
 }
 
 #[test]
+fn device_control_instructions_frame_a_plain_hpgl_plot() {
+    // A serial pen-plotter job: plotter on, handshake setup, the plot, plotter off.
+    // The instructions address the interface and leave the plot complete.
+    let data = b"\x1b.(;\x1b.I81;;17:\x1b.N;19:\x1b.@;0:IN;SP1;PA40,80;PD120,160;\r\n\x1b.K\x1b.M:PD40,80;PU;SP0;\x1b.)\r\n";
+    let d = read(data);
+    assert_eq!(d.completeness, "complete");
+    assert!(d.diagnostics.is_empty());
+    assert_eq!(d.pages.len(), 1);
+    assert_eq!(d.stats().operations, 2);
+    assert_eq!(d.interpreted_commands, 7);
+    let events: Vec<_> = d
+        .input_events
+        .iter()
+        .map(|e| (e.kind, e.command.as_str(), &data[e.span.start..e.span.end]))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            ("device_control", "ESC .(", b"\x1b.(".as_slice()),
+            ("device_control", "ESC .I", b"\x1b.I81;;17:"),
+            ("device_control", "ESC .N", b"\x1b.N;19:"),
+            ("device_control", "ESC .@", b"\x1b.@;0:"),
+            ("device_control", "ESC .K", b"\x1b.K"),
+            ("device_control", "ESC .M", b"\x1b.M:"),
+            ("device_control", "ESC .)", b"\x1b.)"),
+        ]
+    );
+    let op = &d.pages[0].operations[0];
+    assert_eq!(
+        &data[op.source.span.start..op.source.span.end],
+        b"PD120,160;"
+    );
+    // The leading escape is not PCL: the plot after it is not PCL text, and PG keeps
+    // its standalone meaning.
+    let d = read(b"\x1b.Y SP1;PD40,0;PG;PD80,0;\x1b.Z");
+    assert_eq!(d.pages.len(), 2);
+    assert!(d.pages.iter().all(|page| !page.omitted_content));
+    // Every instruction without parameters, and every one with them.
+    for op in "()YZABEJKLORU".chars() {
+        let d = read(format!("\x1b.{op}SP1;PD40,0;").as_bytes());
+        assert_eq!(
+            (d.stats().operations, d.completeness),
+            (1, "complete"),
+            "{op}"
+        );
+    }
+    for op in "@HIMNPQST".chars() {
+        let d = read(format!("\x1b.{op}10;;13:SP1;PD40,0;").as_bytes());
+        assert_eq!(
+            (d.stats().operations, d.completeness),
+            (1, "complete"),
+            "{op}"
+        );
+    }
+    // The raw command API still accepts standalone command streams only.
+    assert_eq!(
+        parse_commands(data, ParseOptions::default())
+            .unwrap_err()
+            .diagnostic
+            .code,
+        "UNSUPPORTED_CONTAINER"
+    );
+}
+
+#[test]
+fn malformed_device_control_stops_without_searching_for_a_boundary() {
+    for (tail, code, end) in [
+        // Parameters need their closing colon; a mnemonic is not searched for.
+        (
+            b"\x1b.I81;;17PD800,0;".as_slice(),
+            "UNSUPPORTED_DEVICE_CONTROL",
+            10,
+        ),
+        (b"\x1b.N-1:PD800,0;", "UNSUPPORTED_DEVICE_CONTROL", 4),
+        (b"\x1b.wPD800,0;", "UNSUPPORTED_DEVICE_CONTROL", 3),
+        (b"\x1b.1PD800,0;", "UNSUPPORTED_DEVICE_CONTROL", 3),
+        (b"\x1b.", "TRUNCATED_ESCAPE", 2),
+        (b"\x1b.I81;;17", "TRUNCATED_ESCAPE", 9),
+        // Outside HP-GL the sequence is not a device-control instruction.
+        (b"\x1b%0A\x1b.(\x1b%0BPD800,0;", "UNSUPPORTED_PCL", 8),
+    ] {
+        let data = [b"SP1;PD40,0;".as_slice(), tail].concat();
+        let error = parse(&data, InterpretOptions::default()).unwrap_err();
+        assert_eq!(error.diagnostic.code, code);
+        let d = parse(&data, tolerant()).unwrap();
+        assert_eq!(d.stats().operations, 1);
+        assert_eq!(d.final_state.position, Point { x: 1., y: 0. });
+        let last = d.diagnostics.last().unwrap();
+        assert_eq!((last.code, last.action), (code, "stop_interpretation"));
+        assert_eq!(last.span.end, 11 + end, "{code}");
+    }
+    // A record longer than the command byte limit is a limit error, as for PCL.
+    let mut o = tolerant();
+    o.parse.limits.max_command_bytes = 8;
+    assert_eq!(
+        parse(b"\x1b.I81;;17:SP1;PD40,0;", o)
+            .unwrap_err()
+            .diagnostic
+            .code,
+        "LIMIT_EXCEEDED"
+    );
+}
+
+#[test]
 fn unsupported_binary_settings_and_cursor_transfer_stop_at_valid_prefix() {
     for tail in [
         b"\x1b%1A".as_slice(),

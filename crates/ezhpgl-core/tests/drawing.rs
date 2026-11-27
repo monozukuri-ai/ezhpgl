@@ -264,6 +264,22 @@ fn palette_shrink_drops_removed_entries_and_zero_never_draws() {
 }
 
 #[test]
+fn palette_size_is_clamped_to_the_bounded_range() {
+    // NP takes a clamped integer: 1, 0 and negative sizes mean the minimum of 2 pens,
+    // and sizes above 256 mean 256.
+    for size in ["NP1;", "NP0;", "NP-4;", "NP2;"] {
+        let d = read(&format!("{size}PC2,255,0,0;SP3;PD40,0;SP2;PD80,0;"));
+        let ops = &d.pages[0].operations;
+        assert_eq!((ops[0].style.pen, ops[1].style.pen), (1, 2), "{size}");
+        assert_eq!(ops[1].style.color, "#ff0000");
+        assert_eq!(d.completeness, "complete");
+    }
+    let d = read("NP100000;SP257;PD40,0;");
+    assert_eq!(d.pages[0].operations[0].style.pen, 1);
+    assert_eq!(partial("NP2,3;").diagnostics[0].code, "INVALID_ARGUMENTS");
+}
+
+#[test]
 fn line_phase_continues_over_commands_and_returning_pen_up_travel() {
     let d = read("SP1;LT2,4,1;PD40,0;PD80,0;PU0,0;PA80,0;PD120,0;PU160,0;PD200,0;");
     let phases: Vec<_> = d.pages[0]

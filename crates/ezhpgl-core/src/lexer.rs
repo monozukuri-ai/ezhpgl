@@ -76,7 +76,9 @@ pub(crate) fn parse_input(
     let mut events = Vec::new();
     let mut mode = match detection.container {
         "pjl" => crate::stream::Mode::Pjl,
-        "pcl_or_control" => crate::stream::Mode::Pcl,
+        "pcl_or_control" if !crate::stream::starts_with_device_control(&parser.data) => {
+            crate::stream::Mode::Pcl
+        }
         _ => crate::stream::Mode::Hpgl,
     };
     loop {

@@ -35,6 +35,8 @@ def main(argv: list[str] | None = None) -> int:
                              help="Zero-origin hard clipping area in mm")
             sub.add_argument("--paper-size", type=float, nargs=2, metavar=("WIDTH", "HEIGHT"),
                              help="Paper metadata in mm (does not define the clipping area)")
+            sub.add_argument("--pen-zero-draws", action="store_true",
+                             help="Let pen 0 mark the page (cutters, single-pen and raster devices)")
     args = parser.parse_args(argv)
     if args.max_input_bytes < 0:
         parser.error("--max-input-bytes must be non-negative")
@@ -46,7 +48,8 @@ def main(argv: list[str] | None = None) -> int:
             result = readfile(args.path, strict=not args.tolerant,
                               profile=DeviceProfile(
                                   plot_size_mm=tuple(args.plot_size) if args.plot_size else None,
-                                  paper_size_mm=tuple(args.paper_size) if args.paper_size else None),
+                                  paper_size_mm=tuple(args.paper_size) if args.paper_size else None,
+                                  pen_zero_draws=args.pen_zero_draws),
                               limits=raw.Limits(max_input_bytes=args.max_input_bytes))
             if args.format == "svg":
                 result.write_svg(args.output, page=(args.page or 1) - 1)

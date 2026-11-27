@@ -29,6 +29,87 @@ fn fail(code: &'static str, message: &str, start: usize, end: usize) -> ParseErr
     }
 }
 
+/// True when the stream opens with a device-control instruction (`ESC .`). Such a
+/// stream is HP-GL from its first byte; the escape is not a PCL command.
+pub(crate) fn starts_with_device_control(data: &[u8]) -> bool {
+    let start = data
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(data.len());
+    data[start..].starts_with(b"\x1b.")
+}
+
+/// Device-control instructions of serial HP-GL plotters: `ESC .` and one character,
+/// then, for the instructions that take parameters, decimal values separated by
+/// semicolons and a closing colon. They switch the plotter on or off, configure the
+/// handshake and output modes, or request status; none of them changes the plot. The
+/// record ends where this grammar says it does: nothing is searched for.
+fn device_control(
+    input_len: usize,
+    remaining: &[u8],
+    pos: &mut usize,
+    end_limit: usize,
+) -> Result<InputEvent, ParseError> {
+    let start = *pos;
+    let truncated = || {
+        fail(
+            if end_limit < input_len {
+                "LIMIT_EXCEEDED"
+            } else {
+                "TRUNCATED_ESCAPE"
+            },
+            "Incomplete device-control instruction",
+            start,
+            end_limit,
+        )
+    };
+    let Some(&op) = remaining.get(2) else {
+        return Err(truncated());
+    };
+    let mut n = 3;
+    match op {
+        // Plotter on/off, status and identification requests, aborts, handshake reset.
+        b'(' | b')' | b'Y' | b'Z' | b'A' | b'B' | b'E' | b'J' | b'K' | b'L' | b'O' | b'R'
+        | b'U' => {}
+        // Configuration, handshake, output mode, monitor mode and memory allocation.
+        b'@' | b'H' | b'I' | b'M' | b'N' | b'P' | b'Q' | b'S' | b'T' => {
+            while remaining
+                .get(n)
+                .is_some_and(|b| b.is_ascii_digit() || *b == b';')
+            {
+                n += 1;
+            }
+            match remaining.get(n) {
+                Some(b':') => n += 1,
+                Some(_) => {
+                    return Err(fail(
+                        "UNSUPPORTED_DEVICE_CONTROL",
+                        "Device-control parameters must be decimal values separated by semicolons and end with a colon",
+                        start,
+                        start + n + 1,
+                    ))
+                }
+                None => return Err(truncated()),
+            }
+        }
+        _ => {
+            return Err(fail(
+                "UNSUPPORTED_DEVICE_CONTROL",
+                "Unknown device-control instruction",
+                start,
+                start + 3,
+            ))
+        }
+    }
+    *pos += n;
+    Ok(InputEvent {
+        kind: "device_control",
+        span: SourceSpan { start, end: *pos },
+        command: format!("ESC .{}", char::from(op)),
+        payload_span: None,
+    })
+}
+
 pub(crate) fn next(
     data: &[u8],
     pos: &mut usize,
@@ -235,6 +316,9 @@ pub(crate) fn next(
         ));
     }
     if *mode != Mode::Pcl {
+        if remaining.starts_with(b"\x1b.") {
+            return device_control(data.len(), remaining, pos, end_limit);
+        }
         return Err(fail(
             "UNSUPPORTED_CONTAINER_COMMAND",
             "Unknown escape at an HP-GL command boundary",

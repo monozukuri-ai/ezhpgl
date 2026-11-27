@@ -97,7 +97,12 @@ pub fn parse_owned(
         },
         true,
     )?);
-    let first_lexical = raw.diagnostics.first();
+    // An unknown command kept through its semicolon is framed, not a lexical failure;
+    // `execute` decides whether it stops interpretation.
+    let first_lexical = raw
+        .diagnostics
+        .iter()
+        .find(|d| d.action != "preserve_opaque");
     let mut interpreter = Interpreter::new(options);
     let mut failure = None;
     let mut interpreted_commands = 0;
@@ -327,7 +332,7 @@ impl Interpreter {
         c: &Command,
         index: usize,
     ) -> Result<(), ParseError> {
-        if p.state.pen == 0 {
+        if p.state.pen == 0 && !self.options.profile.pen_zero_draws {
             return Ok(());
         }
         p.state.attributes.begin_stroke(mm(p.state.position));
@@ -486,8 +491,35 @@ impl Interpreter {
         self.commit(pending);
         Ok(())
     }
+    /// An unknown command retained through its semicolon. A plotter reports an
+    /// unrecognized instruction and carries on; tolerant interpretation does the same
+    /// when the payload is plain numeric parameters, so the next command boundary is
+    /// certain. Quoted or textual payloads, and BP's own parameter grammar, still stop.
+    fn unknown_command(&mut self, c: &Command, source: &[u8]) -> Result<(), ParseError> {
+        let payload = &source[c.payload_span.start..c.payload_span.end];
+        let numeric = payload.iter().all(|b| {
+            b.is_ascii_digit() || b.is_ascii_whitespace() || matches!(b, b'+' | b'-' | b'.' | b',')
+        });
+        if self.options.parse.strict || !numeric || c.name() == "BP" {
+            return Err(error(
+                "UNSUPPORTED_SYNTAX",
+                "Retained opaque command through a semicolon; semantics unknown",
+                c.span,
+                Some(c.name()),
+            ));
+        }
+        self.ignored(
+            "UNSUPPORTED_SYNTAX",
+            "Unknown command with numeric parameters was ignored; its effect on the plot is unknown",
+            c,
+            "ignore_command",
+        )
+    }
     fn execute(&mut self, c: &Command, index: usize, source: &[u8]) -> Result<(), ParseError> {
         let fail = |code, message| error(code, message, c.span, Some(c.name()));
+        if matches!(c.payload, Payload::Opaque) {
+            return self.unknown_command(c, source);
+        }
         if self.state.polygon.active
             && !matches!(
                 c.name(),

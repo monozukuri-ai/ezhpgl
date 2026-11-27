@@ -12,6 +12,7 @@ from packaging.version import Version
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from bump_version import set_versions  # noqa: E402
 from check_public_docs import check as check_docs  # noqa: E402
 from check_release import check_artifacts, check_metadata, release_version, wheel_target  # noqa: E402
 
@@ -20,6 +21,34 @@ def test_current_version_and_docs():
     version = release_version(ROOT)
     assert release_version(ROOT, f"v{version}") == version
     assert check_docs(ROOT)[0] >= 1
+
+
+def test_bump_sets_both_manifest_versions():
+    manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    current = tomllib.loads(manifest)["workspace"]
+    bumped = tomllib.loads(set_versions(manifest, "9.9.9"))["workspace"]
+    assert bumped["package"]["version"] == "9.9.9"
+    assert bumped["dependencies"]["ezhpgl-core"]["version"] == "9.9.9"
+    # Nothing else moves, and the current version is a no-op.
+    assert bumped["dependencies"]["pyo3"] == current["dependencies"]["pyo3"]
+    assert bumped["package"]["rust-version"] == current["package"]["rust-version"]
+    assert set_versions(manifest, current["package"]["version"]) == manifest
+
+
+@pytest.mark.parametrize(
+    ("field", "replacement"),
+    [
+        ('version = "{version}"\nedition', "edition"),
+        (', version = "{version}" }}', " }}"),
+    ],
+)
+def test_bump_rejects_a_manifest_without_a_version_field(field, replacement):
+    manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    version = tomllib.loads(manifest)["workspace"]["package"]["version"]
+    broken = manifest.replace(field.format(version=version), replacement.format())
+    assert broken != manifest
+    with pytest.raises(ValueError, match="once in Cargo.toml"):
+        set_versions(broken, "9.9.9")
 
 
 @pytest.mark.parametrize("tag", ["v9.9.9", "v0.1.0-alpha.1", "0.1.0a1"])

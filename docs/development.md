@@ -25,6 +25,17 @@ package version from it, including the conversion of Rust prerelease identifiers
 to Python version notation. CPython wheels use the `abi3-py310` stable ABI.
 Free-threaded Python, PyPy and WASM are not supported distribution targets.
 
+To set a release version:
+
+```bash
+python scripts/bump_version.py 0.1.2
+```
+
+It sets the workspace version and the `ezhpgl-core` dependency version in
+`Cargo.toml`, refreshes `Cargo.lock` and runs `scripts/check_release.py`, the
+check that CI and the release workflow repeat for the tag. It does not commit
+or tag.
+
 To build distributions:
 
 ```bash
